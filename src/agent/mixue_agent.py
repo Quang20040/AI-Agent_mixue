@@ -1600,6 +1600,13 @@ Bạn được trang bị 8 công cụ vận hành:
 
         from src.engine import agent_events
         started = time.monotonic()
+        if not str(user_id or '').startswith('evaluation-'):   # benchmark runs are not real usage
+            from src.engine import llm_usage
+            blocked = llm_usage.take_chat_quota(str(user_id or user_name), user_role)
+            if blocked:
+                return {'text': blocked, 'tool_called': 'ai_quota_limit', 'raw_result': {'status': 'QUOTA_LIMIT'},
+                        'evidence_refs': [], 'execution_mode': 'direct_reply',
+                        'trace': [{'node': 'guard', 'result': 'ai_quota_limit'}]}
         result = self._process_query(user_query, user_role, user_name, chat_history, user_id=user_id)
         if not str(user_id or '').startswith('evaluation-'):   # benchmark runs are not real usage
             agent_events.record_turn('chat', user_role, result, (time.monotonic() - started) * 1000)

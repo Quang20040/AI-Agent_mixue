@@ -13,6 +13,7 @@ Phân quyền 2 cấp độ:
 """
 
 import hashlib
+import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -79,13 +80,36 @@ def page_group(page: str) -> str:
     return "home"
 
 
+# OWASP (2023) recommends at least 600,000 PBKDF2-HMAC-SHA256 iterations. Older hashes keep working (the count is
+# stored inside each hash) and are re-hashed at the next successful login.
+PBKDF2_ITERATIONS = 600_000
+
+
+def _target_iterations() -> int:
+    try:
+        return max(1000, int(os.environ.get("PBKDF2_ITERATIONS", PBKDF2_ITERATIONS)))
+    except ValueError:
+        return PBKDF2_ITERATIONS
+
+
+def hash_needs_upgrade(hashed_password: str) -> bool:
+    """True for legacy SHA-256 hashes and for PBKDF2 hashes made with fewer iterations than today's target."""
+    if not (hashed_password or "").startswith("pbkdf2_sha256$"):
+        return True
+    try:
+        return int(hashed_password.split("$")[1]) < _target_iterations()
+    except (IndexError, ValueError):
+        return True
+
+
 def hash_password(password: str, salt: str | None = None) -> str:
     """Tạo mã băm bảo mật PBKDF2-HMAC-SHA256 với Salt ngẫu nhiên 16 bytes (chuẩn NIST/OWASP)."""
     clean_pw = password.strip()
     if not salt:
         salt = secrets.token_hex(16)
-    key = hashlib.pbkdf2_hmac("sha256", clean_pw.encode("utf-8"), salt.encode("utf-8"), 100000)
-    return f"pbkdf2_sha256$100000${salt}${key.hex()}"
+    rounds = _target_iterations()
+    key = hashlib.pbkdf2_hmac("sha256", clean_pw.encode("utf-8"), salt.encode("utf-8"), rounds)
+    return f"pbkdf2_sha256${rounds}${salt}${key.hex()}"
 
 
 def check_password(plain_password: str, hashed_password: str) -> bool:
@@ -261,8 +285,8 @@ def verify_user(username: str, password: str) -> dict[str, Any] | None:
             if throttle:
                 db.delete(throttle)
                 db.commit()
-            # Tự động nâng cấp hash mật khẩu cũ sang chuẩn PBKDF2 nếu chưa nâng cấp
-            if not user.password_hash.startswith("pbkdf2_"):
+            # Tự động nâng cấp hash cũ (SHA-256 thuần hoặc PBKDF2 ít vòng lặp) lên chuẩn hiện hành
+            if hash_needs_upgrade(user.password_hash):
                 try:
                     user.password_hash = hash_password(clean_pass)
                     db.commit()

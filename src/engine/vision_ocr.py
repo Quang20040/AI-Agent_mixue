@@ -886,6 +886,9 @@ def extract_image(
             return {'status': 'OCR_DISABLED', 'message': 'Chưa bật API đọc ảnh. Bạn có thể nhập số liệu thủ công.'}
         if not cfg.allow_external_transfer:
             return {'status': 'EXTERNAL_TRANSFER_DISABLED', 'message': 'Chưa bật quyền gửi ảnh sang nhà cung cấp AI.'}
+        from src.engine import llm_usage
+        if llm_usage.budget_exceeded():   # same status as "AI off": the screen then offers manual entry
+            return {'status': 'OCR_DISABLED', 'message': llm_usage.BUDGET_MESSAGE}
 
     if len(valid_images) > 1:
         if len(valid_images) > 5:

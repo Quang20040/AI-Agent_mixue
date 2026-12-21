@@ -111,3 +111,61 @@ def summary(days: int = 7, today: date | None = None) -> list[dict[str, Any]]:
                     'input_tokens': tin or 0, 'output_tokens': tout or 0, 'thinking_tokens': think or 0,
                     'estimated': bool(est), 'cost_usd': cost_usd(model, tin or 0, tout or 0, date.fromisoformat(day))})
     return out
+
+
+# --- spending caps -------------------------------------------------------------------------------------------
+# A shop-wide daily cap (USD, list price) and a per-person daily message cap keep a leaked link or a runaway loop
+# from turning into a bill. Both are read from the environment so the owner can change them on Render without code:
+#   LLM_DAILY_BUDGET_USD   default 3.0   (0 = no cap)      shared by chat, photo reading and check-in photos
+#   LLM_CHAT_PER_USER_DAY  default 80    (0 = no cap)      chat messages per account per day; managers are exempt
+# Hitting a cap never blocks manual entry or the non-AI pages.
+MANAGER_ROLES = {'ADMIN', 'OWNER', 'MANAGER'}
+
+
+def _number_env(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+def daily_budget_usd() -> float:
+    return _number_env('LLM_DAILY_BUDGET_USD', 3.0)
+
+
+def spent_today_usd(today: date | None = None) -> float:
+    today = today or datetime.now(TZ).date()
+    return sum(row['cost_usd'] or 0.0 for row in summary(days=1, today=today))
+
+
+def budget_exceeded() -> bool:
+    cap = daily_budget_usd()
+    return cap > 0 and spent_today_usd() >= cap
+
+
+BUDGET_MESSAGE = ('Hôm nay trợ lý AI đã dùng hết hạn mức chi phí đặt cho cửa hàng nên tạm nghỉ. '
+                  'Các trang tra cứu và việc nhập tay vẫn dùng bình thường; AI sẽ hoạt động lại vào ngày mai, '
+                  'hoặc Quản lý có thể nâng hạn mức.')
+
+
+def take_chat_quota(user: str | None, role: str | None) -> str | None:
+    """None when the message may go ahead; otherwise the reply to show instead. Counts the message when allowed."""
+    if budget_exceeded():
+        return BUDGET_MESSAGE
+    limit = int(_number_env('LLM_CHAT_PER_USER_DAY', 80))
+    if limit <= 0 or not user or str(role or '').upper() in MANAGER_ROLES:
+        return None
+    day = datetime.now(TZ).date().isoformat()
+    try:
+        with _LOCK, _connect() as con:
+            con.execute('CREATE TABLE IF NOT EXISTS llm_quota (day TEXT NOT NULL, user TEXT NOT NULL, '
+                        'n INTEGER NOT NULL, PRIMARY KEY (day, user))')
+            con.execute('INSERT INTO llm_quota VALUES (?,?,1) ON CONFLICT(day, user) DO UPDATE SET n = n + 1', (day, user))
+            used = con.execute('SELECT n FROM llm_quota WHERE day = ? AND user = ?', (day, user)).fetchone()[0]
+    except Exception as exc:  # noqa: BLE001 - a broken counter must not lock people out
+        logger.warning('LLM quota not counted: %s', exc)
+        return None
+    if used > limit:
+        return (f'Bạn đã hỏi trợ lý {limit} câu hôm nay, đây là giới hạn để tránh tốn chi phí AI. '
+                'Bạn hỏi tiếp vào ngày mai nhé, hoặc nhờ Quản lý nếu việc gấp.')
+    return None

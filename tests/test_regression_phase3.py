@@ -27,8 +27,8 @@ def test_password_security_pbkdf2_and_no_backdoors():
     raw_password = "SecretPassword123!"
     hashed = hash_password(raw_password)
 
-    # 1. Must use pbkdf2_sha256 format with 100,000 iterations
-    assert hashed.startswith("pbkdf2_sha256$100000$")
+    # 1. Must use pbkdf2_sha256 format with the current iteration target
+    assert hashed.startswith("pbkdf2_sha256$600000$")
     parts = hashed.split("$")
     assert len(parts) == 4
     salt, hash_val = parts[2], parts[3]
@@ -182,3 +182,29 @@ def test_forecasting_caching_and_subsecond_latency():
     t_second = time.time() - t1
     assert res2 == res1
     assert t_second < 0.1, f"Cached backtest took too long: {t_second:.4f}s"
+
+
+def test_old_password_hashes_are_upgraded_to_the_current_iteration_count_at_login(monkeypatch):
+    import hashlib
+
+    from src import auth
+    from src.database import SessionLocal
+    from src.models import User
+
+    salt = "ab" * 16
+    old = "pbkdf2_sha256$100000$" + salt + "$" + hashlib.pbkdf2_hmac("sha256", b"mat-khau-cu-123", salt.encode(), 100000).hex()
+    assert auth.check_password("mat-khau-cu-123", old)          # old hashes still verify
+    assert auth.hash_needs_upgrade(old)
+    assert not auth.hash_needs_upgrade(auth.hash_password("x"))
+    assert auth.hash_needs_upgrade("0" * 64)                    # legacy plain SHA-256 too
+
+    monkeypatch.setenv("APP_ENV", "production")
+    with SessionLocal() as db:
+        db.merge(User(username="nv_nang_cap", password_hash=old, full_name="Nhân viên thử", role="STAFF_OFFICIAL",
+                      is_active=True, must_change_password=False, phone="0900000000"))
+        db.commit()
+    assert auth.verify_user("nv_nang_cap", "mat-khau-cu-123")
+    with SessionLocal() as db:
+        assert db.get(User, "nv_nang_cap").password_hash.startswith("pbkdf2_sha256$600000$")
+        db.delete(db.get(User, "nv_nang_cap"))
+        db.commit()

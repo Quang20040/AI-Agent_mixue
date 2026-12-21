@@ -80,3 +80,13 @@ def test_the_assistant_step_trace_is_shown_to_the_manager_only():
 
 def test_backup_download_is_manager_only():
     assert client.get('/api/v1/stores/2132/backup', headers=bearer('nhanvien')).status_code == 403
+
+
+def test_chat_stops_when_a_staff_account_passes_its_daily_limit_but_not_for_the_manager(monkeypatch, tmp_path):
+    monkeypatch.setenv('LLM_USAGE_DB', str(tmp_path / 'usage.db'))
+    monkeypatch.setenv('LLM_CHAT_PER_USER_DAY', '1')
+    ask = lambda who: client.post('/api/v1/stores/2132/chat', json={'message': 'xin chào'}, headers=bearer(who)).json()  # noqa: E731
+    assert ask('nhanvien')['tool_called'] != 'ai_quota_limit'
+    assert ask('nhanvien')['tool_called'] == 'ai_quota_limit'
+    assert ask('chucuahang')['tool_called'] != 'ai_quota_limit'
+    assert ask('chucuahang')['tool_called'] != 'ai_quota_limit'

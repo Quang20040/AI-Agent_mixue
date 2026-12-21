@@ -33,3 +33,13 @@ Mọi dữ liệu quán ghi ra (CSDL, báo cáo chốt ca, ảnh chứng từ, c
 
 Job CI `docker-production-smoke` build đúng image này và chạy như Render (ổ đĩa thuộc root, chế độ production):
 kiểm tra health, dữ liệu nằm trên ổ đĩa, tiến trình chạy bằng `appuser`, và khởi động lại không ghi đè mật khẩu chủ quán.
+
+## Trần chi phí AI (đặt trên Render → Environment, không cần sửa code)
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `LLM_DAILY_BUDGET_USD` | `3.0` | Tổng chi phí AI tối đa mỗi ngày của cả cửa hàng (giá niêm yết, USD). Vượt thì trợ lý và đọc ảnh tạm nghỉ đến ngày mai, nhập tay vẫn dùng được. `0` = không giới hạn. |
+| `LLM_CHAT_PER_USER_DAY` | `80` | Số câu hỏi trợ lý tối đa mỗi tài khoản mỗi ngày. Quản lý không bị giới hạn số câu (vẫn chịu trần chi phí chung). `0` = không giới hạn. |
+
+Chi phí đang dùng xem ở trang kỹ thuật AI (bảng chi phí theo ngày). Nên đặt thêm trần chi tiêu hằng tháng trong Google AI Studio.
+Mật khẩu mới được băm PBKDF2 600.000 vòng; mật khẩu cũ tự được nâng cấp ở lần đăng nhập thành công kế tiếp (`PBKDF2_ITERATIONS` chỉ dùng để chỉnh khi cần).
